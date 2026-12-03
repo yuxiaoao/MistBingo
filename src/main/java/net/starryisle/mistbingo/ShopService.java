@@ -153,6 +153,20 @@ public final class ShopService {
         return updated;
     }
 
+    /** Changes one offer to voucher payment or item payment. */
+    public ShopEntry setPayment(String menuId, int index, int price, List<ItemCost> costs) {
+        ShopMenu menu = menu(menuId);
+        if (menu == null || index < 0 || index >= menu.offers().size()) {
+            return null;
+        }
+        ShopEntry old = menu.offers().get(index);
+        ShopEntry updated = new ShopEntry(old.item().clone(), price,
+                new ArrayList<>(costs), old.slot(), old.quantity());
+        menu.offers().set(index, updated);
+        save();
+        return updated;
+    }
+
     public ShopMenu createMenu(String id, String title, Material icon) {
         if (menus.containsKey(id) || menu(id) != null) {
             return null;

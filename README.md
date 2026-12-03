@@ -19,7 +19,7 @@
 mvn package
 ```
 
-产物：`target/MistBingo-1.1.4.jar`
+产物：`target/MistBingo-1.1.8.jar`
 
 ## 安装
 
@@ -60,6 +60,20 @@ mvn package
 ```
 
 表示手持物品需要 10 个钻石兑换。
+
+上架时也可以直接指定支付方式：
+
+```text
+/mistshop add voucher 2 建材
+/mistshop add item DIAMOND 10 建材
+```
+
+已有商品改支付方式：
+
+```text
+/mistshop payment 建材 0 voucher 2
+/mistshop payment 建材 0 item DIAMOND 10
+```
 
 ### 建分类和调位置
 
@@ -137,8 +151,12 @@ menus:
 /mistshop delete <ID>                   删除分类
 /mistshop slot <分类> <槽位>             调整分类按钮在主菜单的位置
 /mistshop itemslot <分类> <序号> <槽位>  调整商品在商品页的位置
-/mistshop add <价格> [分类]              手持物品上架（兑换券价格）
-/mistshop additem <材料> <数量> [分类]   手持物品上架（用材料兑换）
+/mistshop add <价格> [分类]              手持物品上架（也支持 <分类> <价格>）
+/mistshop add voucher <价格> [分类]      上架并选择兑换券支付
+/mistshop add item <材料> <数量> [分类]   上架并选择物品支付
+/mistshop additem <材料> <数量> [分类]   手持物品上架（也支持 <分类> <材料> <数量>）
+/mistshop payment <分类> <序号> voucher <价格>   改成兑换券支付
+/mistshop payment <分类> <序号> item <材料> <数量> 改成物品支付
 /mistshop list [分类]                   列出分类或商品
 /mistshop remove <序号> [分类]           下架商品
 /mistshop open|close [分类]              开关分类

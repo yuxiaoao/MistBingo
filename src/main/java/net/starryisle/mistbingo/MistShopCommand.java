@@ -92,59 +92,69 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
                     return true;
                 }
                 if (args.length < 2) {
-                    player.sendMessage("§c用法: /mistshop add <价格> [分类] （手持要上架的物品）");
+                    player.sendMessage("§c用法: /mistshop add <价格> [分类]");
+                    player.sendMessage("§c  或: /mistshop add voucher <价格> [分类]");
+                    player.sendMessage("§c  或: /mistshop add item <材料> <数量> [分类]");
                     return true;
                 }
-                int price;
-                try {
-                    price = Integer.parseInt(args[1]);
-                } catch (NumberFormatException exception) {
-                    player.sendMessage("§c价格必须是数字");
+                String first = args[1].toLowerCase(Locale.ROOT);
+                if (first.equals("voucher") || first.equals("券")) {
+                    if (args.length < 3) {
+                        player.sendMessage("§c用法: /mistshop add voucher <价格> [分类]");
+                        return true;
+                    }
+                    addVoucher(player, args[2], args.length >= 4 ? args[3] : null);
                     return true;
                 }
-                if (price <= 0) {
-                    player.sendMessage("§c价格必须大于 0");
+                if (first.equals("item") || first.equals("物品")) {
+                    if (args.length < 5) {
+                        player.sendMessage("§c用法: /mistshop add item <材料> <数量> [分类]");
+                        return true;
+                    }
+                    addItem(player, args[2], args[3], args.length >= 5 ? args[4] : null);
                     return true;
                 }
-                if (price > ShopService.MAX_PRICE) {
-                    player.sendMessage("§c价格不能超过 " + ShopService.MAX_PRICE);
-                    return true;
+                String priceArg = args[1];
+                String menuArg = args.length >= 3 ? args[2] : null;
+                if (menuArg != null
+                        && plugin.shop().menu(priceArg) != null
+                        && parseIntOrNull(menuArg) != null) {
+                    // Also accept the menu-first form: /mistshop add default 2
+                    menuArg = priceArg;
+                    priceArg = args[2];
                 }
-                ShopMenu menu = args.length >= 3 ? plugin.shop().menu(args[2])
-                        : plugin.shop().defaultMenu();
-                if (menu == null) {
-                    player.sendMessage("§c找不到分类: " + args[2]);
-                    return true;
-                }
-                ItemStack hand = player.getInventory().getItemInMainHand();
-                if (hand.getType().isAir() || hand.getAmount() <= 0) {
-                    player.sendMessage("§c手上没有物品");
-                    return true;
-                }
-                plugin.shop().add(menu.id(), new ShopEntry(hand.clone(), price));
-                player.sendMessage("§a已上架到 §f" + menu.id() + " §7：§f" + hand.getType()
-                        + " ×" + hand.getAmount() + " §7价格 §e" + price + " §7张券");
+                addVoucher(player, priceArg, menuArg);
             }
             case "additem" -> {
                 if (!admin(player)) {
                     return true;
                 }
                 if (args.length < 3) {
-                    player.sendMessage("§c用法: /mistshop additem <材料> <数量> [分类] （手持要兑换的物品）");
+                    player.sendMessage("§c用法: /mistshop additem <材料> <数量> [分类] 或 <分类> <材料> <数量>");
                     return true;
                 }
-                Material material = Material.matchMaterial(args[1]);
+                String materialArg = args[1];
+                String amountArg = args[2];
+                String menuArg = args.length >= 4 ? args[3] : null;
+                if (menuArg != null
+                        && plugin.shop().menu(materialArg) != null
+                        && Material.matchMaterial(amountArg) != null) {
+                    // Also accept the menu-first form.
+                    menuArg = materialArg;
+                    materialArg = args[2];
+                    amountArg = args[3];
+                }
+                Material material = Material.matchMaterial(materialArg);
                 if (material == null || material.isAir()) {
-                    player.sendMessage("§c未知材料: " + args[1]);
+                    player.sendMessage("§c未知材料: " + materialArg);
                     return true;
                 }
-                int amount;
-                try {
-                    amount = Integer.parseInt(args[2]);
-                } catch (NumberFormatException exception) {
+                Integer parsedAmount = parseIntOrNull(amountArg);
+                if (parsedAmount == null) {
                     player.sendMessage("§c数量必须是数字");
                     return true;
                 }
+                int amount = parsedAmount;
                 if (amount <= 0) {
                     player.sendMessage("§c数量必须大于 0");
                     return true;
@@ -153,10 +163,10 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
                     player.sendMessage("§c数量不能超过 " + ShopService.MAX_PRICE);
                     return true;
                 }
-                ShopMenu menu = args.length >= 4 ? plugin.shop().menu(args[3])
+                ShopMenu menu = menuArg != null ? plugin.shop().menu(menuArg)
                         : plugin.shop().defaultMenu();
                 if (menu == null) {
-                    player.sendMessage("§c找不到分类: " + args[3]);
+                    player.sendMessage("§c找不到分类: " + menuArg);
                     return true;
                 }
                 ItemStack hand = player.getInventory().getItemInMainHand();
@@ -275,6 +285,65 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
                         ? "§a商品 §f#" + index + " §a已改为自动排列"
                         : "§a商品 §f#" + index + " §a已固定到槽位 §e" + slot);
             }
+            case "payment" -> {
+                if (!admin(player)) {
+                    return true;
+                }
+                if (args.length < 5) {
+                    player.sendMessage("§c用法: /mistshop payment <分类> <序号> voucher <价格>");
+                    player.sendMessage("§c  或: /mistshop payment <分类> <序号> item <材料> <数量>");
+                    return true;
+                }
+                ShopMenu menu = plugin.shop().menu(args[1]);
+                if (menu == null) {
+                    player.sendMessage("§c找不到分类: " + args[1]);
+                    return true;
+                }
+                Integer index = parseIntOrNull(args[2]);
+                if (index == null) {
+                    player.sendMessage("§c商品序号必须是数字");
+                    return true;
+                }
+                String mode = args[3].toLowerCase(Locale.ROOT);
+                int price = 0;
+                List<ItemCost> costs = List.of();
+                if (mode.equals("voucher") || mode.equals("券")) {
+                    Integer value = parseIntOrNull(args[4]);
+                    if (value == null || value <= 0 || value > ShopService.MAX_PRICE) {
+                        player.sendMessage("§c价格必须是 1-" + ShopService.MAX_PRICE + " 的数字");
+                        return true;
+                    }
+                    price = value;
+                } else if (mode.equals("item") || mode.equals("物品")) {
+                    if (args.length < 6) {
+                        player.sendMessage("§c用法: /mistshop payment <分类> <序号> item <材料> <数量>");
+                        return true;
+                    }
+                    Material material = Material.matchMaterial(args[4]);
+                    if (material == null || material.isAir()) {
+                        player.sendMessage("§c未知材料: " + args[4]);
+                        return true;
+                    }
+                    Integer amount = parseIntOrNull(args[5]);
+                    if (amount == null || amount <= 0 || amount > ShopService.MAX_PRICE) {
+                        player.sendMessage("§c数量必须是 1-" + ShopService.MAX_PRICE + " 的数字");
+                        return true;
+                    }
+                    costs = List.of(new ItemCost(material, amount));
+                } else {
+                    player.sendMessage("§c支付方式只能是 voucher 或 item");
+                    return true;
+                }
+                ShopEntry updated = plugin.shop().setPayment(menu.id(), index, price, costs);
+                if (updated == null) {
+                    player.sendMessage("§c商品序号超出范围");
+                    return true;
+                }
+                player.sendMessage(mode.startsWith("v") || mode.equals("券")
+                        ? "§a商品 §f#" + index + " §a已改为 §e" + price + " 张兑换券"
+                        : "§a商品 §f#" + index + " §a已改为物品支付: §e"
+                                + plugin.names().of(costs.get(0).material()) + " ×" + costs.get(0).amount());
+            }
             case "list" -> {
                 if (!admin(player)) {
                     return true;
@@ -379,12 +448,89 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
         return true;
     }
 
+    private void addVoucher(Player player, String priceArg, String menuArg) {
+        Integer parsedPrice = parseIntOrNull(priceArg);
+        if (parsedPrice == null) {
+            player.sendMessage("§c价格必须是数字");
+            return;
+        }
+        int price = parsedPrice;
+        if (price <= 0) {
+            player.sendMessage("§c价格必须大于 0");
+            return;
+        }
+        if (price > ShopService.MAX_PRICE) {
+            player.sendMessage("§c价格不能超过 " + ShopService.MAX_PRICE);
+            return;
+        }
+        ShopMenu menu = menuArg != null ? plugin.shop().menu(menuArg)
+                : plugin.shop().defaultMenu();
+        if (menu == null) {
+            player.sendMessage("§c找不到分类: " + menuArg);
+            return;
+        }
+        ItemStack hand = player.getInventory().getItemInMainHand();
+        if (hand.getType().isAir() || hand.getAmount() <= 0) {
+            player.sendMessage("§c手上没有物品");
+            return;
+        }
+        plugin.shop().add(menu.id(), new ShopEntry(hand.clone(), price));
+        player.sendMessage("§a已上架到 §f" + menu.id() + " §7：§f" + hand.getType()
+                + " ×" + hand.getAmount() + " §7价格 §e" + price + " §7张券");
+    }
+
+    private void addItem(Player player, String materialArg, String amountArg, String menuArg) {
+        Material material = Material.matchMaterial(materialArg);
+        if (material == null || material.isAir()) {
+            player.sendMessage("§c未知材料: " + materialArg);
+            return;
+        }
+        Integer parsedAmount = parseIntOrNull(amountArg);
+        if (parsedAmount == null) {
+            player.sendMessage("§c数量必须是数字");
+            return;
+        }
+        int amount = parsedAmount;
+        if (amount <= 0) {
+            player.sendMessage("§c数量必须大于 0");
+            return;
+        }
+        if (amount > ShopService.MAX_PRICE) {
+            player.sendMessage("§c数量不能超过 " + ShopService.MAX_PRICE);
+            return;
+        }
+        ShopMenu menu = menuArg != null ? plugin.shop().menu(menuArg)
+                : plugin.shop().defaultMenu();
+        if (menu == null) {
+            player.sendMessage("§c找不到分类: " + menuArg);
+            return;
+        }
+        ItemStack hand = player.getInventory().getItemInMainHand();
+        if (hand.getType().isAir() || hand.getAmount() <= 0) {
+            player.sendMessage("§c手上没有物品");
+            return;
+        }
+        plugin.shop().add(menu.id(), new ShopEntry(hand.clone(), 0,
+                List.of(new ItemCost(material, amount))));
+        player.sendMessage("§a已上架到 §f" + menu.id() + " §7：§f" + hand.getType()
+                + " ×" + hand.getAmount() + " §7需要 §e"
+                + plugin.names().of(material) + " ×" + amount);
+    }
+
     private boolean admin(Player player) {
         if (!plugin.isAdmin(player)) {
             player.sendMessage("§c需要管理权限");
             return false;
         }
         return true;
+    }
+
+    private static Integer parseIntOrNull(String value) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException exception) {
+            return null;
+        }
     }
 
     @Override
@@ -395,7 +541,7 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 1) {
             if (plugin.isAdmin(player)) {
-                for (String option : new String[]{"create", "delete", "slot", "itemslot", "list", "remove",
+                for (String option : new String[]{"create", "delete", "slot", "itemslot", "payment", "list", "remove",
                         "add", "additem", "open", "close", "generate", "reload"}) {
                     if (option.startsWith(args[0].toLowerCase(Locale.ROOT))) {
                         suggestions.add(option);
@@ -424,9 +570,22 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
                         }
                     }
                 }
-            } else if (sub.equals("list") || sub.equals("slot") || sub.equals("add")
-                    || sub.equals("remove") || sub.equals("open") || sub.equals("close")
-                    || sub.equals("generate")) {
+            } else if (sub.equals("add")) {
+                if (parseIntOrNull(args[1]) == null) {
+                    for (String mode : new String[]{"voucher", "item"}) {
+                        if (mode.startsWith(args[1].toLowerCase(Locale.ROOT))) {
+                            suggestions.add(mode);
+                        }
+                    }
+                }
+                for (ShopMenu menu : plugin.shop().menuList()) {
+                    if (menu.id().startsWith(args[1].toLowerCase(Locale.ROOT))) {
+                        suggestions.add(menu.id());
+                    }
+                }
+            } else if (sub.equals("list") || sub.equals("slot") || sub.equals("payment")
+                    || sub.equals("remove") || sub.equals("open")
+                    || sub.equals("close") || sub.equals("generate")) {
                 for (ShopMenu menu : plugin.shop().menuList()) {
                     if (menu.id().startsWith(args[1].toLowerCase(Locale.ROOT))) {
                         suggestions.add(menu.id());
@@ -437,6 +596,61 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
             for (ShopMenu menu : plugin.shop().menuList()) {
                 if (menu.id().startsWith(args[2].toLowerCase(Locale.ROOT))) {
                     suggestions.add(menu.id());
+                }
+            }
+        } else if (args.length == 3 && sub.equals("add")
+                && parseIntOrNull(args[1]) != null) {
+            for (ShopMenu menu : plugin.shop().menuList()) {
+                if (menu.id().startsWith(args[2].toLowerCase(Locale.ROOT))) {
+                    suggestions.add(menu.id());
+                }
+            }
+        } else if (args.length == 3 && sub.equals("add")
+                && args[1].equalsIgnoreCase("item")) {
+            String prefix = args[2].toUpperCase(Locale.ROOT);
+            for (Material material : Material.values()) {
+                if (material.isAir() || material.name().startsWith("LEGACY_")) {
+                    continue;
+                }
+                if (material.name().startsWith(prefix)) {
+                    suggestions.add(material.name());
+                    if (suggestions.size() >= 30) {
+                        break;
+                    }
+                }
+            }
+        } else if (args.length == 4 && sub.equals("add")
+                && args[1].equalsIgnoreCase("voucher")) {
+            for (ShopMenu menu : plugin.shop().menuList()) {
+                if (menu.id().startsWith(args[3].toLowerCase(Locale.ROOT))) {
+                    suggestions.add(menu.id());
+                }
+            }
+        } else if (args.length == 5 && sub.equals("add")
+                && args[1].equalsIgnoreCase("item")) {
+            for (ShopMenu menu : plugin.shop().menuList()) {
+                if (menu.id().startsWith(args[4].toLowerCase(Locale.ROOT))) {
+                    suggestions.add(menu.id());
+                }
+            }
+        } else if (args.length == 4 && sub.equals("payment")) {
+            for (String mode : new String[]{"voucher", "item"}) {
+                if (mode.startsWith(args[3].toLowerCase(Locale.ROOT))) {
+                    suggestions.add(mode);
+                }
+            }
+        } else if (args.length == 5 && sub.equals("payment")
+                && args[3].equalsIgnoreCase("item")) {
+            String prefix = args[4].toUpperCase(Locale.ROOT);
+            for (Material material : Material.values()) {
+                if (material.isAir() || material.name().startsWith("LEGACY_")) {
+                    continue;
+                }
+                if (material.name().startsWith(prefix)) {
+                    suggestions.add(material.name());
+                    if (suggestions.size() >= 30) {
+                        break;
+                    }
                 }
             }
         }

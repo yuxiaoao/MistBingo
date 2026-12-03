@@ -6,7 +6,7 @@
 
     <groupId>net.starryisle</groupId>
     <artifactId>mistbingo</artifactId>
-    <version>1.1.4</version>
+    <version>1.1.8</version>
     <packaging>jar</packaging>
     <name>MistBingo</name>
 
@@ -32,7 +32,7 @@
     </dependencies>
 
     <build>
-        <finalName>MistBingo-1.1.4</finalName>
+        <finalName>MistBingo-1.1.8</finalName>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

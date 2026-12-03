@@ -7,8 +7,10 @@ import java.util.Map;
 import java.util.UUID;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 
 import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -45,6 +47,7 @@ public final class ShopGui implements Listener {
 
     public static final class Holder implements InventoryHolder {
         private int page;
+        private String menuId;
         private Inventory inventory;
 
         @Override
@@ -54,48 +57,122 @@ public final class ShopGui implements Listener {
     }
 
     public void open(Player player) {
-        open(player, 0);
+        open(player, plugin.shop().defaultMenu().id());
     }
 
-    private void open(Player player, int page) {
-        List<ShopEntry> offers = plugin.shop().offers();
+    public void open(Player player, String menuId) {
+        ShopMenu menu = plugin.shop().menu(menuId);
+        if (menu == null) {
+            return;
+        }
+        open(player, menu, 0);
+    }
+
+    private void open(Player player, ShopMenu menu, int page) {
         Holder holder = new Holder();
-        holder.page = Math.max(0, Math.min(page, pages(offers) - 1));
+        holder.menuId = menu.id();
+        holder.page = Math.max(0, Math.min(page, pages(menu) - 1));
 
         Inventory inventory = Bukkit.createInventory(holder, 54,
-                Component.text(plugin.settings().shopTitle()));
+                LegacyComponentSerializer.legacySection().deserialize(
+                        ChatColor.translateAlternateColorCodes('&', menu.title())));
         holder.inventory = inventory;
         render(player, inventory, holder);
         player.openInventory(inventory);
     }
 
-    private static int pages(List<ShopEntry> offers) {
-        return Math.max(1, (offers.size() + ENTRY_SLOTS - 1) / ENTRY_SLOTS);
+    /**
+     * Builds the page grid. Fixed slots are honoured on the first page; any
+     * offer without a free fixed slot falls back to the next free position.
+     */
+    private static List<ShopEntry[]> layout(ShopMenu menu) {
+        List<ShopEntry[]> pages = new ArrayList<>();
+        ShopEntry[] first = new ShopEntry[ENTRY_SLOTS];
+        pages.add(first);
+        List<ShopEntry> pending = new ArrayList<>();
+        for (ShopEntry entry : menu.offers()) {
+            if (entry.hasFixedSlot()) {
+                int local = entry.slot() - FIRST_SLOT;
+                if (local >= 0 && local < ENTRY_SLOTS && first[local] == null) {
+                    first[local] = entry;
+                    continue;
+                }
+            }
+            pending.add(entry);
+        }
+        for (ShopEntry entry : pending) {
+            boolean placed = false;
+            for (ShopEntry[] page : pages) {
+                for (int index = 0; index < page.length; index++) {
+                    if (page[index] == null) {
+                        page[index] = entry;
+                        placed = true;
+                        break;
+                    }
+                }
+                if (placed) {
+                    break;
+                }
+            }
+            if (!placed) {
+                ShopEntry[] page = new ShopEntry[ENTRY_SLOTS];
+                page[0] = entry;
+                pages.add(page);
+            }
+        }
+        return pages;
+    }
+
+    private static int pages(ShopMenu menu) {
+        return layout(menu).size();
     }
 
     private void render(Player player, Inventory inventory, Holder holder) {
-        List<ShopEntry> offers = plugin.shop().offers();
+        ShopMenu menu = plugin.shop().menu(holder.menuId);
+        if (menu == null) {
+            return;
+        }
+        List<ShopEntry[]> pages = layout(menu);
+        ShopEntry[] entries = pages.get(Math.min(holder.page, pages.size() - 1));
         int balance = plugin.shop().countVouchers(player);
-        int start = holder.page * ENTRY_SLOTS;
 
         for (int slot = 0; slot < 54; slot++) {
             inventory.setItem(slot, null);
         }
 
         for (int index = 0; index < ENTRY_SLOTS; index++) {
-            int offerIndex = start + index;
-            if (offerIndex >= offers.size()) {
-                break;
+            ShopEntry entry = entries[index];
+            if (entry == null) {
+                continue;
             }
-            ShopEntry entry = offers.get(offerIndex);
             ItemStack display = entry.item().clone();
             ItemMeta meta = display.getItemMeta();
             if (meta != null) {
                 List<String> lore = new ArrayList<>();
-                lore.add("§7价格：§e" + entry.price() + " §7张兑换券");
-                lore.add(balance >= entry.price()
-                        ? "§a你现在买得起（持有 " + balance + " 张）"
-                        : "§c还差 " + (entry.price() - balance) + " 张");
+                if (entry.price() > 0) {
+                    lore.add("§7价格：§e" + entry.price() + " §7张兑换券");
+                }
+                if (entry.quantity() != entry.item().getAmount()) {
+                    lore.add("§7数量：§f" + entry.quantity());
+                }
+                for (ItemCost cost : entry.itemCosts()) {
+                    int owned = plugin.shop().countMaterial(player, cost.material());
+                    lore.add("§7材料：§f" + plugin.names().of(cost.material())
+                            + " ×" + cost.amount()
+                            + (owned < cost.amount() ? " §c(有 ×" + owned + ")" : ""));
+                }
+                boolean canVoucher = entry.price() <= 0 || balance >= entry.price();
+                boolean canItems = plugin.shop().hasItemCosts(player, entry.itemCosts());
+                if (canVoucher && canItems) {
+                    lore.add("§a你现在可以兑换");
+                } else {
+                    if (!canVoucher) {
+                        lore.add("§c还差 " + (entry.price() - balance) + " 张券");
+                    }
+                    if (!canItems) {
+                        lore.add("§c材料不足");
+                    }
+                }
                 lore.add("");
                 lore.add("§e点击兑换");
                 meta.setLore(lore);
@@ -104,17 +181,17 @@ public final class ShopGui implements Listener {
             inventory.setItem(FIRST_SLOT + index, display);
         }
 
-        int pages = pages(offers);
+        int totalPages = pages.size();
         inventory.setItem(BALANCE_SLOT, button(Material.PAPER,
                 "§6兑换券：§f" + balance,
-                List.of("§7点击商品立即兑换", "§7第 " + (holder.page + 1) + " 页 共 " + pages + " 页")));
+                List.of("§7点击商品立即兑换", "§7第 " + (holder.page + 1) + " 页 共 " + totalPages + " 页")));
         inventory.setItem(CLOSE_SLOT, button(Material.BARRIER, "§c关闭商店",
                 List.of("§7点击关闭这个界面")));
-        if (pages > 1) {
+        if (totalPages > 1) {
             inventory.setItem(PREV_SLOT, button(Material.ARROW, "§6<- 上一页",
-                    List.of("§7第 " + (holder.page + 1) + " 页 共 " + pages)));
+                    List.of("§7第 " + (holder.page + 1) + " 页 共 " + totalPages)));
             inventory.setItem(NEXT_SLOT, button(Material.ARROW, "§6下一页 ->",
-                    List.of("§7第 " + (holder.page + 1) + " 页 共 " + pages)));
+                    List.of("§7第 " + (holder.page + 1) + " 页 共 " + totalPages)));
         }
     }
 
@@ -133,11 +210,11 @@ public final class ShopGui implements Listener {
             return;
         }
         if (slot == PREV_SLOT) {
-            open(player, holder.page - 1);
+            open(player, menu(holder), holder.page - 1);
             return;
         }
         if (slot == NEXT_SLOT) {
-            open(player, holder.page + 1);
+            open(player, menu(holder), holder.page + 1);
             return;
         }
         if (slot == CLOSE_SLOT) {
@@ -148,9 +225,16 @@ public final class ShopGui implements Listener {
             return;
         }
 
-        List<ShopEntry> offers = plugin.shop().offers();
-        int index = holder.page * ENTRY_SLOTS + (slot - FIRST_SLOT);
-        if (index >= offers.size()) {
+        ShopMenu menu = menu(holder);
+        if (menu == null) {
+            return;
+        }
+        List<ShopEntry[]> pages = layout(menu);
+        if (holder.page < 0 || holder.page >= pages.size()) {
+            return;
+        }
+        ShopEntry entry = pages.get(holder.page)[slot - FIRST_SLOT];
+        if (entry == null) {
             return;
         }
         long now = System.currentTimeMillis();
@@ -159,7 +243,7 @@ public final class ShopGui implements Listener {
             return;
         }
         lastPurchase.put(player.getUniqueId(), now);
-        if (plugin.shop().purchase(player, offers.get(index))) {
+        if (plugin.shop().purchase(player, menu, entry)) {
             render(player, event.getInventory(), holder);
         }
     }
@@ -167,6 +251,10 @@ public final class ShopGui implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         lastPurchase.remove(event.getPlayer().getUniqueId());
+    }
+
+    private ShopMenu menu(Holder holder) {
+        return plugin.shop().menu(holder.menuId);
     }
 
     @EventHandler

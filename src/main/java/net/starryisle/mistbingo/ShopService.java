@@ -1,12 +1,16 @@
 package net.starryisle.mistbingo;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
@@ -27,77 +31,186 @@ public final class ShopService {
     private static final int MERCHANT_MAX_PRICE = 64;
 
     private final MistBingoPlugin plugin;
-    private final List<ShopEntry> offers = new ArrayList<>();
-    private boolean open = true;
+    private final Map<String, ShopMenu> menus = new LinkedHashMap<>();
 
     public ShopService(MistBingoPlugin plugin) {
         this.plugin = plugin;
     }
 
+    public Collection<ShopMenu> menuList() {
+        ensureDefaultMenu();
+        return menus.values();
+    }
+
+    public Map<String, ShopMenu> menus() {
+        ensureDefaultMenu();
+        return menus;
+    }
+
+    /** Case-insensitive lookup. */
+    public ShopMenu menu(String id) {
+        if (id == null) {
+            return null;
+        }
+        ShopMenu direct = menus.get(id);
+        if (direct != null) {
+            return direct;
+        }
+        for (ShopMenu menu : menus.values()) {
+            if (menu.id().equalsIgnoreCase(id)) {
+                return menu;
+            }
+        }
+        return null;
+    }
+
+    public ShopMenu defaultMenu() {
+        ensureDefaultMenu();
+        return menus.values().iterator().next();
+    }
+
+    /** Kept for callers that only deal with the default menu. */
     public List<ShopEntry> offers() {
-        return offers;
+        return defaultMenu().offers();
     }
 
     public boolean isOpen() {
-        return open;
+        return defaultMenu().open();
     }
 
-    public boolean toggle() {
-        open = !open;
-        plugin.shopStore().saveOpen(open);
-        return open;
+    public boolean toggle(String menuId) {
+        ShopMenu menu = menu(menuId);
+        if (menu == null) {
+            return false;
+        }
+        menu.open(!menu.open());
+        save();
+        return menu.open();
     }
 
     public void reload() {
-        offers.clear();
-        offers.addAll(plugin.shopStore().load());
-        open = plugin.shopStore().loadOpen();
+        menus.clear();
+        menus.putAll(plugin.shopStore().loadMenus());
+        ensureDefaultMenu();
     }
 
-    public void replace(List<ShopEntry> entries) {
-        offers.clear();
-        for (ShopEntry entry : entries) {
-            offers.add(entry.copy());
+    private void ensureDefaultMenu() {
+        if (!menus.isEmpty()) {
+            return;
         }
-        plugin.shopStore().save(offers);
+        String title = plugin.getConfig().getString("shop.title", "&8商店");
+        Material icon = Material.matchMaterial(
+                plugin.getConfig().getString("shop.menu-icon", "BRICKS"));
+        if (icon == null || icon.isAir()) {
+            icon = Material.BRICKS;
+        }
+        menus.put("default", new ShopMenu("default", title, icon, true));
     }
 
-    public void add(ShopEntry entry) {
-        offers.add(entry);
-        plugin.shopStore().save(offers);
+    public void save() {
+        plugin.shopStore().saveMenus(menus.values());
     }
 
-    public ShopEntry remove(int index) {
-        if (index < 0 || index >= offers.size()) {
+    public void replace(String menuId, List<ShopEntry> entries) {
+        ShopMenu menu = menu(menuId);
+        if (menu == null) {
+            return;
+        }
+        menu.offers().clear();
+        for (ShopEntry entry : entries) {
+            menu.offers().add(entry.copy());
+        }
+        save();
+    }
+
+    public void add(String menuId, ShopEntry entry) {
+        ShopMenu menu = menu(menuId);
+        if (menu == null) {
+            menu = defaultMenu();
+        }
+        menu.offers().add(entry);
+        save();
+    }
+
+    public ShopEntry remove(String menuId, int index) {
+        ShopMenu menu = menu(menuId);
+        if (menu == null || index < 0 || index >= menu.offers().size()) {
             return null;
         }
-        ShopEntry removed = offers.remove(index);
-        plugin.shopStore().save(offers);
+        ShopEntry removed = menu.offers().remove(index);
+        save();
         return removed;
     }
 
-    /** Entry point for both the voucher and {@code /shop}. */
+    public ShopEntry setSlot(String menuId, int index, int slot) {
+        ShopMenu menu = menu(menuId);
+        if (menu == null || index < 0 || index >= menu.offers().size()) {
+            return null;
+        }
+        ShopEntry updated = menu.offers().get(index).withSlot(slot);
+        menu.offers().set(index, updated);
+        save();
+        return updated;
+    }
+
+    public ShopMenu createMenu(String id, String title, Material icon) {
+        if (menus.containsKey(id) || menu(id) != null) {
+            return null;
+        }
+        ShopMenu menu = new ShopMenu(id, title, icon, true);
+        menus.put(id, menu);
+        save();
+        return menu;
+    }
+
+    public boolean deleteMenu(String id) {
+        ShopMenu menu = menu(id);
+        if (menu == null || menus.size() <= 1) {
+            return false;
+        }
+        menus.remove(menu.id());
+        save();
+        return true;
+    }
+
+    /** Opens the category selector. */
     public void open(Player player) {
-        if (!open) {
-            player.sendMessage("§7商店当前已关闭。");
+        plugin.shopMenuGui().open(player);
+    }
+
+    /** Opens one category, used by the selector and by {@code /mistshop <menu>}. */
+    public void open(Player player, String menuId) {
+        ShopMenu menu = menu(menuId);
+        if (menu == null) {
+            player.sendMessage("§c找不到商店分类: " + menuId);
             return;
         }
-        if (offers.isEmpty()) {
-            player.sendMessage("§7商店里还没有商品，请管理员手持物品执行 §f/mistshop add <价格> §7上架。");
+        if (!menu.open()) {
+            player.sendMessage("§7这个分类当前已关闭。");
+            return;
+        }
+        if (menu.offers().isEmpty()) {
+            player.sendMessage("§7这个分类还没有商品，请管理员上架。");
             return;
         }
         if (plugin.settings().shopStyle().equalsIgnoreCase("merchant")) {
-            openMerchant(player);
+            openMerchant(player, menu);
             return;
         }
-        plugin.shopGui().open(player);
+        plugin.shopGui().open(player, menu.id());
     }
 
-    private void openMerchant(Player player) {
-        Merchant merchant = Bukkit.createMerchant(Component.text("建材兑换"));
+    private void openMerchant(Player player, ShopMenu menu) {
+        Merchant merchant = Bukkit.createMerchant(
+                LegacyComponentSerializer.legacySection().deserialize(
+                        org.bukkit.ChatColor.translateAlternateColorCodes('&', menu.title())));
         List<MerchantRecipe> recipes = new ArrayList<>();
         int skipped = 0;
-        for (ShopEntry entry : offers) {
+        for (ShopEntry entry : menu.offers()) {
+            if (entry.hasItemCosts()) {
+                skipped++;
+                continue;
+            }
             if (entry.price() > MERCHANT_MAX_PRICE) {
                 skipped++;
                 continue;
@@ -110,7 +223,7 @@ public final class ShopService {
         }
         if (skipped > 0) {
             plugin.getLogger().warning("[shop] 商人模式跳过 " + skipped
-                    + " 件价格超过 " + MERCHANT_MAX_PRICE + " 的商品，请改用 gui 模式");
+                    + " 件物品兑换商品或价格超过 " + MERCHANT_MAX_PRICE + " 的商品，请改用 gui 模式");
         }
         merchant.setRecipes(recipes);
         player.openMerchant(merchant, true);
@@ -121,60 +234,167 @@ public final class ShopService {
      *
      * @return true when the trade completed
      */
-    public boolean purchase(Player player, ShopEntry entry) {
-        if (!open) {
+    public boolean purchase(Player player, ShopMenu menu, ShopEntry entry) {
+        if (menu == null || !menu.open()) {
             player.sendMessage("§7商店当前已关闭。");
             return false;
         }
         int price = entry.price();
-        if (price > MAX_PRICE) {
+        if (price < 0 || price > MAX_PRICE) {
             plugin.getLogger().warning("[shop] 商品价格超过上限，已拒绝: "
                     + entry.item().getType() + " 价格=" + price);
             player.sendMessage("§c这件商品价格异常，请联系管理员");
             return false;
         }
-        int have = countVouchers(player);
-        plugin.debugLog("[shop] " + player.getName() + " 购买 "
-                + entry.item().getType() + "×" + entry.item().getAmount()
-                + " 价格=" + price + " 持有券=" + have);
-
-        if (price <= 0) {
-            plugin.getLogger().warning("[shop] 商品价格为 0，已拒绝: " + entry.item().getType());
-            player.sendMessage("§c这件商品价格异常，请联系管理员");
+        Map<Material, Integer> required = requiredItems(entry.itemCosts());
+        if (price <= 0 && required.isEmpty()) {
+            plugin.getLogger().warning("[shop] 商品没有设置价格或物品成本，已拒绝: "
+                    + entry.item().getType());
+            player.sendMessage("§c这件商品没有设置兑换条件，请联系管理员");
             return false;
         }
-        if (have < price) {
+
+        int have = countVouchers(player);
+        Map<Material, Integer> before = new LinkedHashMap<>();
+        for (Map.Entry<Material, Integer> cost : required.entrySet()) {
+            before.put(cost.getKey(), countMaterial(player, cost.getKey()));
+        }
+        plugin.debugLog("[shop] " + player.getName() + " 购买 "
+                + entry.item().getType() + "×" + entry.quantity()
+                + " 价格=" + price + " 物品成本=" + required + " 持有券=" + have);
+
+        if (price > 0 && have < price) {
             player.sendMessage("§c兑换券不足：需要 §e" + price
                     + " §c张，你有 §e" + have + " §c张");
             return false;
         }
+        for (Map.Entry<Material, Integer> cost : required.entrySet()) {
+            int owned = before.get(cost.getKey());
+            if (owned < cost.getValue()) {
+                player.sendMessage("§c材料不足：需要 §e" + plugin.names().of(cost.getKey())
+                        + " ×" + cost.getValue() + " §c，你有 §e×" + owned);
+                return false;
+            }
+        }
 
         Inventory inventory = player.getInventory();
-        if (!hasRoomFor(inventory, entry.item())) {
+        if (!hasRoomFor(inventory, entry.item(), entry.quantity())) {
             player.sendMessage("§c背包空间不足，请先清理一下");
             return false;
         }
 
-        takeVouchers(player, price);
+        if (price > 0) {
+            takeVouchers(player, price);
+        }
+        if (!required.isEmpty()) {
+            takeItems(player, required);
+        }
 
         int after = countVouchers(player);
-        if (after != have - price) {
-            // The deduction did not match what the check saw; put the player back
+        boolean paid = price <= 0 || after == have - price;
+        if (paid) {
+            for (Map.Entry<Material, Integer> cost : required.entrySet()) {
+                int expected = before.get(cost.getKey()) - cost.getValue();
+                if (countMaterial(player, cost.getKey()) != expected) {
+                    paid = false;
+                    break;
+                }
+            }
+        }
+        if (!paid) {
+            // A deduction did not match what the check saw; put the player back
             // where they started instead of handing out a free item.
-            plugin.getLogger().severe("[shop] 扣券异常: 之前=" + have + " 之后=" + after
-                    + " 价格=" + price + "，已退款并中止交易");
-            refundVouchers(player, price);
-            player.sendMessage("§c交易异常，已取消（券已退回，请联系管理员）");
+            plugin.getLogger().severe("[shop] 扣款异常: " + player.getName()
+                    + " 券之前=" + have + " 之后=" + after
+                    + " 价格=" + price + " 物品成本=" + required + "，已退款并中止交易");
+            if (price > 0) {
+                refundVouchers(player, price);
+            }
+            if (!required.isEmpty()) {
+                refundItems(player, required);
+            }
+            player.sendMessage("§c交易异常，已取消（材料/券已退回，请联系管理员）");
             return false;
         }
 
-        Map<Integer, ItemStack> leftover = inventory.addItem(entry.item().clone());
-        for (ItemStack stack : leftover.values()) {
-            player.getWorld().dropItemNaturally(player.getLocation(), stack);
+        giveItems(player, entry.item(), entry.quantity());
+
+        List<String> paidParts = new ArrayList<>();
+        if (price > 0) {
+            paidParts.add(price + " 券");
+        }
+        for (Map.Entry<Material, Integer> cost : required.entrySet()) {
+            paidParts.add(plugin.names().of(cost.getKey()) + " ×" + cost.getValue());
         }
         player.sendMessage("§a兑换成功：§f" + entry.item().getType() + " ×"
-                + entry.item().getAmount() + " §7(-" + price + " 券，剩余 " + after + " 张)");
+                + entry.quantity() + " §7(-" + String.join(" + ", paidParts) + ")");
         return true;
+    }
+
+    /** True when the player carries every item required by this offer. */
+    public boolean hasItemCosts(Player player, List<ItemCost> costs) {
+        for (Map.Entry<Material, Integer> cost : requiredItems(costs).entrySet()) {
+            if (countMaterial(player, cost.getKey()) < cost.getValue()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static Map<Material, Integer> requiredItems(List<ItemCost> costs) {
+        Map<Material, Integer> required = new LinkedHashMap<>();
+        for (ItemCost cost : costs) {
+            required.merge(cost.material(), cost.amount(), Integer::sum);
+        }
+        return required;
+    }
+
+    public int countMaterial(Player player, Material material) {
+        int count = 0;
+        for (ItemStack stack : player.getInventory().getContents()) {
+            if (stack != null && stack.getType() == material) {
+                count += stack.getAmount();
+            }
+        }
+        return count;
+    }
+
+    private void takeItems(Player player, Map<Material, Integer> required) {
+        Map<Material, Integer> remaining = new LinkedHashMap<>(required);
+        ItemStack[] contents = player.getInventory().getContents();
+        for (int index = 0; index < contents.length; index++) {
+            ItemStack stack = contents[index];
+            if (stack == null) {
+                continue;
+            }
+            Integer need = remaining.get(stack.getType());
+            if (need == null || need <= 0) {
+                continue;
+            }
+            int take = Math.min(need, stack.getAmount());
+            stack.setAmount(stack.getAmount() - take);
+            remaining.put(stack.getType(), need - take);
+            if (stack.getAmount() <= 0) {
+                contents[index] = null;
+            }
+        }
+        player.getInventory().setContents(contents);
+    }
+
+    private void refundItems(Player player, Map<Material, Integer> required) {
+        for (Map.Entry<Material, Integer> cost : required.entrySet()) {
+            int remaining = cost.getValue();
+            int maxStack = Math.max(1, cost.getKey().getMaxStackSize());
+            while (remaining > 0) {
+                int amount = Math.min(maxStack, remaining);
+                remaining -= amount;
+                Map<Integer, ItemStack> leftover = player.getInventory()
+                        .addItem(new ItemStack(cost.getKey(), amount));
+                for (ItemStack dropped : leftover.values()) {
+                    player.getWorld().dropItemNaturally(player.getLocation(), dropped);
+                }
+            }
+        }
     }
 
     public int countVouchers(Player player) {
@@ -205,7 +425,6 @@ public final class ShopService {
         player.getInventory().setContents(contents);
     }
 
-    /** Returns a failed purchase's vouchers to the player. */
     private void refundVouchers(Player player, int amount) {
         for (ItemStack stack : plugin.voucher().createStacks(amount)) {
             Map<Integer, ItemStack> leftover = player.getInventory().addItem(stack);
@@ -215,16 +434,34 @@ public final class ShopService {
         }
     }
 
-    private static boolean hasRoomFor(Inventory inventory, ItemStack item) {
+    private static void giveItems(Player player, ItemStack item, int quantity) {
+        int remaining = quantity;
+        int maxStack = Math.max(1, item.getMaxStackSize());
+        while (remaining > 0) {
+            int amount = Math.min(maxStack, remaining);
+            remaining -= amount;
+            ItemStack give = item.clone();
+            give.setAmount(amount);
+            Map<Integer, ItemStack> leftover = player.getInventory().addItem(give);
+            for (ItemStack dropped : leftover.values()) {
+                player.getWorld().dropItemNaturally(player.getLocation(), dropped);
+            }
+        }
+    }
+
+    private static boolean hasRoomFor(Inventory inventory, ItemStack item, int quantity) {
+        int capacity = 0;
+        int maxStack = Math.max(1, item.getMaxStackSize());
         for (ItemStack stack : inventory.getStorageContents()) {
             if (stack == null) {
-                return true;
+                capacity += maxStack;
+            } else if (stack.isSimilar(item)) {
+                capacity += Math.max(0, maxStack - stack.getAmount());
             }
-            if (stack.isSimilar(item)
-                    && stack.getAmount() + item.getAmount() <= stack.getMaxStackSize()) {
+            if (capacity >= quantity) {
                 return true;
             }
         }
-        return false;
+        return capacity >= quantity;
     }
 }

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import org.bukkit.Material;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -11,7 +12,7 @@ import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
-/** {@code /shop [edit|list|remove <index>]}. */
+/** {@code /mistshop [分类|create|list|add|additem|remove|open|close|reload]}. */
 public final class MistShopCommand implements CommandExecutor, TabCompleter {
 
     private final MistBingoPlugin plugin;
@@ -36,22 +37,62 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        switch (args[0].toLowerCase(Locale.ROOT)) {
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        switch (sub) {
             case "reload" -> {
-                if (!plugin.isAdmin(player)) {
-                    player.sendMessage("§c需要管理权限");
+                if (!admin(player)) {
                     return true;
                 }
                 plugin.reloadPluginConfig();
                 player.sendMessage("§aMistBingo 配置已重载。");
             }
-            case "add" -> {
-                if (!plugin.isAdmin(player)) {
-                    player.sendMessage("§c需要管理权限");
+            case "create" -> {
+                if (!admin(player)) {
+                    return true;
+                }
+                if (args.length < 4) {
+                    player.sendMessage("§c用法: /mistshop create <ID> <图标材料> <标题>");
+                    return true;
+                }
+                String id = args[1].toLowerCase(Locale.ROOT);
+                if (!id.matches("[a-z0-9_-]{1,24}")) {
+                    player.sendMessage("§cID 只能用小写字母、数字、_ 或 -，最长 24 位");
+                    return true;
+                }
+                Material icon = Material.matchMaterial(args[2]);
+                if (icon == null || icon.isAir()) {
+                    player.sendMessage("§c未知材料: " + args[2]);
+                    return true;
+                }
+                String title = String.join(" ", java.util.Arrays.copyOfRange(args, 3, args.length));
+                ShopMenu created = plugin.shop().createMenu(id, title, icon);
+                if (created == null) {
+                    player.sendMessage("§c分类已存在: " + id);
+                    return true;
+                }
+                player.sendMessage("§a已创建分类 §f" + id + " §7标题 §f" + title
+                        + " §7图标 §f" + icon.name());
+            }
+            case "delete" -> {
+                if (!admin(player)) {
                     return true;
                 }
                 if (args.length < 2) {
-                    player.sendMessage("§c用法: /mistshop add <价格> （手持要出售的物品）");
+                    player.sendMessage("§c用法: /mistshop delete <ID>");
+                    return true;
+                }
+                if (!plugin.shop().deleteMenu(args[1])) {
+                    player.sendMessage("§c删除失败：分类不存在，或这是最后一个分类");
+                    return true;
+                }
+                player.sendMessage("§a已删除分类: " + args[1]);
+            }
+            case "add" -> {
+                if (!admin(player)) {
+                    return true;
+                }
+                if (args.length < 2) {
+                    player.sendMessage("§c用法: /mistshop add <价格> [分类] （手持要上架的物品）");
                     return true;
                 }
                 int price;
@@ -69,20 +110,68 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
                     player.sendMessage("§c价格不能超过 " + ShopService.MAX_PRICE);
                     return true;
                 }
+                ShopMenu menu = args.length >= 3 ? plugin.shop().menu(args[2])
+                        : plugin.shop().defaultMenu();
+                if (menu == null) {
+                    player.sendMessage("§c找不到分类: " + args[2]);
+                    return true;
+                }
                 ItemStack hand = player.getInventory().getItemInMainHand();
                 if (hand.getType().isAir() || hand.getAmount() <= 0) {
                     player.sendMessage("§c手上没有物品");
                     return true;
                 }
-                ShopEntry offer = new ShopEntry(hand.clone(), price);
-                plugin.shop().add(offer);
-                player.sendMessage("§a已上架 §f" + hand.getType() + " ×" + hand.getAmount()
-                        + " §7价格 §e" + price + " §7张券（共 "
-                        + plugin.shop().offers().size() + " 条）");
+                plugin.shop().add(menu.id(), new ShopEntry(hand.clone(), price));
+                player.sendMessage("§a已上架到 §f" + menu.id() + " §7：§f" + hand.getType()
+                        + " ×" + hand.getAmount() + " §7价格 §e" + price + " §7张券");
+            }
+            case "additem" -> {
+                if (!admin(player)) {
+                    return true;
+                }
+                if (args.length < 3) {
+                    player.sendMessage("§c用法: /mistshop additem <材料> <数量> [分类] （手持要兑换的物品）");
+                    return true;
+                }
+                Material material = Material.matchMaterial(args[1]);
+                if (material == null || material.isAir()) {
+                    player.sendMessage("§c未知材料: " + args[1]);
+                    return true;
+                }
+                int amount;
+                try {
+                    amount = Integer.parseInt(args[2]);
+                } catch (NumberFormatException exception) {
+                    player.sendMessage("§c数量必须是数字");
+                    return true;
+                }
+                if (amount <= 0) {
+                    player.sendMessage("§c数量必须大于 0");
+                    return true;
+                }
+                if (amount > ShopService.MAX_PRICE) {
+                    player.sendMessage("§c数量不能超过 " + ShopService.MAX_PRICE);
+                    return true;
+                }
+                ShopMenu menu = args.length >= 4 ? plugin.shop().menu(args[3])
+                        : plugin.shop().defaultMenu();
+                if (menu == null) {
+                    player.sendMessage("§c找不到分类: " + args[3]);
+                    return true;
+                }
+                ItemStack hand = player.getInventory().getItemInMainHand();
+                if (hand.getType().isAir() || hand.getAmount() <= 0) {
+                    player.sendMessage("§c手上没有物品");
+                    return true;
+                }
+                plugin.shop().add(menu.id(), new ShopEntry(hand.clone(), 0,
+                        List.of(new ItemCost(material, amount))));
+                player.sendMessage("§a已上架到 §f" + menu.id() + " §7：§f" + hand.getType()
+                        + " ×" + hand.getAmount() + " §7需要 §e"
+                        + plugin.names().of(material) + " ×" + amount);
             }
             case "generate", "build" -> {
-                if (!plugin.isAdmin(player)) {
-                    player.sendMessage("§c需要管理权限");
+                if (!admin(player)) {
                     return true;
                 }
                 int price = plugin.getConfig().getInt("shop.catalog-price", 1);
@@ -102,45 +191,151 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
                     player.sendMessage("§c价格不能超过 " + ShopService.MAX_PRICE);
                     return true;
                 }
+                ShopMenu menu = args.length >= 3 ? plugin.shop().menu(args[2])
+                        : plugin.shop().defaultMenu();
+                if (menu == null) {
+                    player.sendMessage("§c找不到分类: " + args[2]);
+                    return true;
+                }
                 List<ShopEntry> catalog = new ShopCatalog(plugin).build(price);
-                plugin.shop().replace(catalog);
-                player.sendMessage("§a已生成商店目录：§f" + catalog.size()
-                        + " §a件（16 色混凝土 + 16 色染色玻璃），单价 §e" + price + " §a券");
+                plugin.shop().replace(menu.id(), catalog);
+                player.sendMessage("§a已生成 §f" + menu.id() + " §a目录：§f" + catalog.size()
+                        + " §a件，单价 §e" + price + " §a券");
             }
             case "edit" -> {
-                player.sendMessage("§7编辑界面已移除，请用指令上架：");
-                player.sendMessage("§f  手持物品执行 §e/mistshop add <价格>");
-                player.sendMessage("§f  §e/mistshop list §7查看，§e/mistshop remove <序号> §7下架");
-            }            case "list" -> {
-                if (!plugin.isAdmin(player)) {
-                    player.sendMessage("§c需要管理权限");
+                player.sendMessage("§7上架指令：");
+                player.sendMessage("§f  手持物品执行 §e/mistshop add <价格> [分类] §7（兑换券）");
+                player.sendMessage("§f  手持物品执行 §e/mistshop additem <材料> <数量> [分类] §7（物品兑换）");
+                player.sendMessage("§f  §e/mistshop list [分类] §7查看，§e/mistshop remove <序号> [分类] §7下架");
+                player.sendMessage("§f  §e/mistshop slot <分类> <槽位> §7调整主菜单位置");
+                player.sendMessage("§f  §e/mistshop itemslot <分类> <序号> <槽位> §7调整商品位置");
+            }
+            case "slot" -> {
+                if (!admin(player)) {
                     return true;
                 }
-                List<ShopEntry> offers = plugin.shop().offers();
+                if (args.length < 3) {
+                    player.sendMessage("§c用法: /mistshop slot <分类> <槽位> （0-53，-1 为自动）");
+                    return true;
+                }
+                ShopMenu menu = plugin.shop().menu(args[1]);
+                if (menu == null) {
+                    player.sendMessage("§c找不到分类: " + args[1]);
+                    return true;
+                }
+                int slot;
+                try {
+                    slot = Integer.parseInt(args[2]);
+                } catch (NumberFormatException exception) {
+                    player.sendMessage("§c槽位必须是数字");
+                    return true;
+                }
+                if (slot < -1 || slot > 53 || slot == 4 || slot == 49) {
+                    player.sendMessage("§c槽位范围 0-53；4 和 49 是余额/关闭按钮，不能用");
+                    return true;
+                }
+                menu.slot(slot);
+                plugin.shop().save();
+                player.sendMessage(slot < 0
+                        ? "§a分类 §f" + menu.id() + " §a已改为自动排列"
+                        : "§a分类 §f" + menu.id() + " §a已固定到槽位 §e" + slot);
+            }
+            case "itemslot" -> {
+                if (!admin(player)) {
+                    return true;
+                }
+                if (args.length < 4) {
+                    player.sendMessage("§c用法: /mistshop itemslot <分类> <商品序号> <槽位> （9-44，-1 为自动）");
+                    return true;
+                }
+                ShopMenu menu = plugin.shop().menu(args[1]);
+                if (menu == null) {
+                    player.sendMessage("§c找不到分类: " + args[1]);
+                    return true;
+                }
+                int index;
+                int slot;
+                try {
+                    index = Integer.parseInt(args[2]);
+                    slot = Integer.parseInt(args[3]);
+                } catch (NumberFormatException exception) {
+                    player.sendMessage("§c商品序号和槽位必须是数字");
+                    return true;
+                }
+                if (slot < -1 || slot > 44 || (slot >= 0 && slot < 9)) {
+                    player.sendMessage("§c槽位范围是 9-44；-1 为自动");
+                    return true;
+                }
+                ShopEntry updated = plugin.shop().setSlot(menu.id(), index, slot);
+                if (updated == null) {
+                    player.sendMessage("§c商品序号超出范围");
+                    return true;
+                }
+                player.sendMessage(slot < 0
+                        ? "§a商品 §f#" + index + " §a已改为自动排列"
+                        : "§a商品 §f#" + index + " §a已固定到槽位 §e" + slot);
+            }
+            case "list" -> {
+                if (!admin(player)) {
+                    return true;
+                }
+                if (args.length == 1) {
+                    List<ShopMenu> menus = new ArrayList<>(plugin.shop().menuList());
+                    player.sendMessage("§6商店分类（" + menus.size() + "）：");
+                    for (ShopMenu menu : menus) {
+                        player.sendMessage("§7- §f" + menu.id() + " §7" + menu.title()
+                                + " §7商品 §f" + menu.offerCount()
+                                + " §7槽位 §f" + (menu.slot() < 0 ? "自动" : menu.slot())
+                                + (menu.open() ? " §a开启" : " §c关闭"));
+                    }
+                    return true;
+                }
+                ShopMenu menu = plugin.shop().menu(args[1]);
+                if (menu == null) {
+                    player.sendMessage("§c找不到分类: " + args[1]);
+                    return true;
+                }
+                List<ShopEntry> offers = menu.offers();
                 if (offers.isEmpty()) {
-                    player.sendMessage("§7商店还没有商品");
+                    player.sendMessage("§7这个分类还没有商品");
                     return true;
                 }
-                player.sendMessage("§6商店商品（" + offers.size() + "）：");
+                player.sendMessage("§6" + menu.id() + " 商品（" + offers.size() + "）：");
                 for (int index = 0; index < offers.size(); index++) {
                     ShopEntry entry = offers.get(index);
+                    StringBuilder costs = new StringBuilder();
+                    if (entry.price() > 0) {
+                        costs.append("价格 ").append(entry.price()).append(" 券");
+                    }
+                    for (ItemCost cost : entry.itemCosts()) {
+                        if (costs.length() > 0) {
+                            costs.append(" + ");
+                        }
+                        costs.append(plugin.names().of(cost.material()))
+                                .append(" ×").append(cost.amount());
+                    }
                     player.sendMessage("§7#" + index + " §f" + entry.item().getType()
-                            + " ×" + entry.item().getAmount()
-                            + " §7价格 §e" + entry.price() + " §7券");
+                            + " ×" + entry.quantity() + " §7需要 §e" + costs
+                            + " §7槽位 §f" + (entry.hasFixedSlot() ? entry.slot() : "自动"));
                 }
             }
             case "remove" -> {
-                if (!plugin.isAdmin(player)) {
-                    player.sendMessage("§c需要管理权限");
+                if (!admin(player)) {
                     return true;
                 }
                 if (args.length < 2) {
-                    player.sendMessage("§c用法: /mistshop remove <序号>");
+                    player.sendMessage("§c用法: /mistshop remove <序号> [分类]");
+                    return true;
+                }
+                ShopMenu menu = args.length >= 3 ? plugin.shop().menu(args[2])
+                        : plugin.shop().defaultMenu();
+                if (menu == null) {
+                    player.sendMessage("§c找不到分类: " + args[2]);
                     return true;
                 }
                 try {
                     int index = Integer.parseInt(args[1]);
-                    ShopEntry removed = plugin.shop().remove(index);
+                    ShopEntry removed = plugin.shop().remove(menu.id(), index);
                     if (removed == null) {
                         player.sendMessage("§c序号超出范围");
                         return true;
@@ -151,24 +346,43 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
                 }
             }
             case "open", "close" -> {
-                if (!plugin.isAdmin(player)) {
-                    player.sendMessage("§c需要管理权限");
+                if (!admin(player)) {
                     return true;
                 }
-                boolean want = args[0].equalsIgnoreCase("open");
-                if (plugin.shop().isOpen() != want) {
-                    plugin.shop().toggle();
+                ShopMenu menu = args.length >= 2 ? plugin.shop().menu(args[1])
+                        : plugin.shop().defaultMenu();
+                if (menu == null) {
+                    player.sendMessage("§c找不到分类: "
+                            + (args.length >= 2 ? args[1] : "default"));
+                    return true;
                 }
-                player.sendMessage(want ? "§a商店已开启" : "§c商店已关闭");
+                boolean want = sub.equals("open");
+                if (menu.open() != want) {
+                    plugin.shop().toggle(menu.id());
+                }
+                player.sendMessage(want ? "§a分类已开启: " + menu.id()
+                        : "§c分类已关闭: " + menu.id());
             }
             default -> {
-                if (!player.hasPermission("mistbingo.shop")
-                        && !player.hasPermission("mistbingo.admin")) {
-                    player.sendMessage("§c没有权限");
+                ShopMenu menu = plugin.shop().menu(args[0]);
+                if (menu != null) {
+                    if (!player.hasPermission("mistbingo.shop")) {
+                        player.sendMessage("§c没有权限");
+                        return true;
+                    }
+                    plugin.shop().open(player, menu.id());
                     return true;
                 }
-                plugin.shop().open(player);
+                player.sendMessage("§c用法: /mistshop [分类] | create | list | add | additem | remove | open | close | reload");
             }
+        }
+        return true;
+    }
+
+    private boolean admin(Player player) {
+        if (!plugin.isAdmin(player)) {
+            player.sendMessage("§c需要管理权限");
+            return false;
         }
         return true;
     }
@@ -176,10 +390,53 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         List<String> suggestions = new ArrayList<>();
-        if (args.length == 1 && sender instanceof Player player && plugin.isAdmin(player)) {
-            for (String option : new String[]{"list", "remove", "add", "open", "close", "generate", "reload"}) {
-                if (option.startsWith(args[0].toLowerCase(Locale.ROOT))) {
-                    suggestions.add(option);
+        if (!(sender instanceof Player player)) {
+            return suggestions;
+        }
+        if (args.length == 1) {
+            if (plugin.isAdmin(player)) {
+                for (String option : new String[]{"create", "delete", "slot", "itemslot", "list", "remove",
+                        "add", "additem", "open", "close", "generate", "reload"}) {
+                    if (option.startsWith(args[0].toLowerCase(Locale.ROOT))) {
+                        suggestions.add(option);
+                    }
+                }
+            }
+            for (ShopMenu menu : plugin.shop().menuList()) {
+                if (menu.id().startsWith(args[0].toLowerCase(Locale.ROOT))) {
+                    suggestions.add(menu.id());
+                }
+            }
+            return suggestions;
+        }
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        if (args.length == 2) {
+            if (sub.equals("additem")) {
+                String prefix = args[1].toUpperCase(Locale.ROOT);
+                for (Material material : Material.values()) {
+                    if (material.isAir() || material.name().startsWith("LEGACY_")) {
+                        continue;
+                    }
+                    if (material.name().startsWith(prefix)) {
+                        suggestions.add(material.name());
+                        if (suggestions.size() >= 30) {
+                            break;
+                        }
+                    }
+                }
+            } else if (sub.equals("list") || sub.equals("slot") || sub.equals("add")
+                    || sub.equals("remove") || sub.equals("open") || sub.equals("close")
+                    || sub.equals("generate")) {
+                for (ShopMenu menu : plugin.shop().menuList()) {
+                    if (menu.id().startsWith(args[1].toLowerCase(Locale.ROOT))) {
+                        suggestions.add(menu.id());
+                    }
+                }
+            }
+        } else if (args.length == 3 && sub.equals("additem")) {
+            for (ShopMenu menu : plugin.shop().menuList()) {
+                if (menu.id().startsWith(args[2].toLowerCase(Locale.ROOT))) {
+                    suggestions.add(menu.id());
                 }
             }
         }

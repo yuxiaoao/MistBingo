@@ -21,6 +21,10 @@ debug: false
 #   merchant = 原版交易界面（右键券打开，像村民交易）
 shop:
   style: gui
+  # 分类选择界面的标题
+  menu-title: '&8商店'
+  # 分类选择界面的默认分类图标
+  menu-icon: BRICKS
   # 界面标题（& 颜色码）
   title: '&8商店 &8→ &6建材'
   # 启动时自动生成目录（16 色混凝土 + 16 色染色玻璃潜影盒）
@@ -74,8 +78,6 @@ blacklist:
   - WRITTEN_BOOK
   - PETRIFIED_OAK_SLAB
   - BARRIER
-  # 需要权限/管理员才能获得的
-  - SPAWN_EGG_PLACEHOLDER
 
 # 兑换券
 voucher:

@@ -22,6 +22,7 @@ public final class MistBingoPlugin extends JavaPlugin {
     private ShopStore shopStore;
     private ShopService shop;
     private ShopGui shopGui;
+    private ShopMenuGui shopMenuGui;
     private BukkitTask refreshTask;
     private BukkitTask storeFlushTask;
     private BukkitTask cleanupTask;
@@ -47,11 +48,13 @@ public final class MistBingoPlugin extends JavaPlugin {
         if (settings.catalogOnStart() && shop.offers().isEmpty()) {
             // Only seed the catalog when the shop is empty; replacing it on every
             // start would wipe offers added with /mistshop add.
-            shop.replace(new ShopCatalog(this).build(settings.catalogPrice()));
+            shop.replace(shop.defaultMenu().id(), new ShopCatalog(this).build(settings.catalogPrice()));
             getLogger().info("商店目录已生成: " + shop.offers().size() + " 件");
         }
         shopGui = new ShopGui(this);
+        shopMenuGui = new ShopMenuGui(this);
         getServer().getPluginManager().registerEvents(shopGui, this);
+        getServer().getPluginManager().registerEvents(shopMenuGui, this);
         getServer().getPluginManager().registerEvents(new PlayerListener(this), this);
         getServer().getPluginManager().registerEvents(new VoucherListener(this), this);
 
@@ -232,5 +235,9 @@ public final class MistBingoPlugin extends JavaPlugin {
 
     public ShopGui shopGui() {
         return shopGui;
+    }
+
+    public ShopMenuGui shopMenuGui() {
+        return shopMenuGui;
     }
 }

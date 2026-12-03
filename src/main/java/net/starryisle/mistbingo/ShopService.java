@@ -66,12 +66,24 @@ public final class ShopService {
 
     public ShopMenu defaultMenu() {
         ensureDefaultMenu();
+        ShopMenu preferred = menus.get("default");
+        if (preferred != null) {
+            return preferred;
+        }
         return menus.values().iterator().next();
     }
 
     /** Kept for callers that only deal with the default menu. */
     public List<ShopEntry> offers() {
         return defaultMenu().offers();
+    }
+
+    public int totalOffers() {
+        int total = 0;
+        for (ShopMenu menu : menus.values()) {
+            total += menu.offers().size();
+        }
+        return total;
     }
 
     public boolean isOpen() {
@@ -161,7 +173,19 @@ public final class ShopService {
         }
         ShopEntry old = menu.offers().get(index);
         ShopEntry updated = new ShopEntry(old.item().clone(), price,
-                new ArrayList<>(costs), old.slot(), old.quantity());
+                new ArrayList<>(costs), old.slot(), old.quantity(), old.limit());
+        menu.offers().set(index, updated);
+        save();
+        return updated;
+    }
+
+    /** Sets the daily per-player limit; 0 or below removes the limit. */
+    public ShopEntry setLimit(String menuId, int index, int limit) {
+        ShopMenu menu = menu(menuId);
+        if (menu == null || index < 0 || index >= menu.offers().size()) {
+            return null;
+        }
+        ShopEntry updated = menu.offers().get(index).withLimit(limit);
         menu.offers().set(index, updated);
         save();
         return updated;
@@ -282,6 +306,14 @@ public final class ShopService {
                     + " §c张，你有 §e" + have + " §c张");
             return false;
         }
+        int offerIndex = indexOf(menu, entry);
+        if (entry.hasLimit() && offerIndex >= 0) {
+            int used = plugin.shopLimits().used(player.getUniqueId(), limitKey(menu, offerIndex));
+            if (used >= entry.limit()) {
+                player.sendMessage("§c今日限购 §e" + entry.limit() + " §c次，已经买完了");
+                return false;
+            }
+        }
         for (Map.Entry<Material, Integer> cost : required.entrySet()) {
             int owned = before.get(cost.getKey());
             if (owned < cost.getValue()) {
@@ -300,38 +332,46 @@ public final class ShopService {
         if (price > 0) {
             takeVouchers(player, price);
         }
+        Map<Material, Integer> removedItems = new LinkedHashMap<>();
         if (!required.isEmpty()) {
-            takeItems(player, required);
+            for (Map.Entry<Material, Integer> cost : required.entrySet()) {
+                int removed = removeMaterial(player, cost.getKey(), cost.getValue());
+                if (removed > 0) {
+                    removedItems.put(cost.getKey(), removed);
+                }
+                if (removed < cost.getValue()) {
+                    if (price > 0) {
+                        refundVouchers(player, price);
+                    }
+                    refundItems(player, removedItems);
+                    player.sendMessage("§c材料扣除失败，交易已取消（已退回）");
+                    return false;
+                }
+            }
         }
 
         int after = countVouchers(player);
         boolean paid = price <= 0 || after == have - price;
-        if (paid) {
-            for (Map.Entry<Material, Integer> cost : required.entrySet()) {
-                int expected = before.get(cost.getKey()) - cost.getValue();
-                if (countMaterial(player, cost.getKey()) != expected) {
-                    paid = false;
-                    break;
-                }
-            }
-        }
         if (!paid) {
             // A deduction did not match what the check saw; put the player back
             // where they started instead of handing out a free item.
             plugin.getLogger().severe("[shop] 扣款异常: " + player.getName()
                     + " 券之前=" + have + " 之后=" + after
-                    + " 价格=" + price + " 物品成本=" + required + "，已退款并中止交易");
+                    + " 价格=" + price + " 物品成本=" + required
+                    + " 实际扣除=" + removedItems + "，已退款并中止交易");
             if (price > 0) {
                 refundVouchers(player, price);
             }
-            if (!required.isEmpty()) {
-                refundItems(player, required);
-            }
+            refundItems(player, removedItems);
             player.sendMessage("§c交易异常，已取消（材料/券已退回，请联系管理员）");
             return false;
         }
 
         giveItems(player, entry.item(), entry.quantity());
+
+        if (entry.hasLimit() && offerIndex >= 0) {
+            plugin.shopLimits().add(player.getUniqueId(), limitKey(menu, offerIndex));
+        }
 
         List<String> paidParts = new ArrayList<>();
         if (price > 0) {
@@ -363,6 +403,27 @@ public final class ShopService {
         return required;
     }
 
+    public int limitUsed(Player player, ShopMenu menu, ShopEntry entry) {
+        int index = indexOf(menu, entry);
+        if (index < 0 || !entry.hasLimit()) {
+            return 0;
+        }
+        return plugin.shopLimits().used(player.getUniqueId(), limitKey(menu, index));
+    }
+
+    private static int indexOf(ShopMenu menu, ShopEntry entry) {
+        for (int i = 0; i < menu.offers().size(); i++) {
+            if (menu.offers().get(i) == entry) {
+                return i;
+            }
+        }
+        return menu.offers().indexOf(entry);
+    }
+
+    private static String limitKey(ShopMenu menu, int index) {
+        return menu.id() + ":" + index;
+    }
+
     public int countMaterial(Player player, Material material) {
         int count = 0;
         for (ItemStack stack : player.getInventory().getContents()) {
@@ -373,26 +434,22 @@ public final class ShopService {
         return count;
     }
 
-    private void takeItems(Player player, Map<Material, Integer> required) {
-        Map<Material, Integer> remaining = new LinkedHashMap<>(required);
-        ItemStack[] contents = player.getInventory().getContents();
-        for (int index = 0; index < contents.length; index++) {
-            ItemStack stack = contents[index];
-            if (stack == null) {
-                continue;
-            }
-            Integer need = remaining.get(stack.getType());
-            if (need == null || need <= 0) {
-                continue;
-            }
-            int take = Math.min(need, stack.getAmount());
-            stack.setAmount(stack.getAmount() - take);
-            remaining.put(stack.getType(), need - take);
-            if (stack.getAmount() <= 0) {
-                contents[index] = null;
+    /** Removes up to amount of one material and returns the amount actually removed. */
+    private int removeMaterial(Player player, Material material, int amount) {
+        int left = amount;
+        int maxStack = Math.max(1, material.getMaxStackSize());
+        while (left > 0) {
+            int chunk = Math.min(maxStack, left);
+            Map<Integer, ItemStack> leftover = player.getInventory()
+                    .removeItem(new ItemStack(material, chunk));
+            int notRemoved = leftover.values().stream().mapToInt(ItemStack::getAmount).sum();
+            int removed = chunk - notRemoved;
+            left -= removed;
+            if (removed <= 0) {
+                break;
             }
         }
-        player.getInventory().setContents(contents);
+        return amount - left;
     }
 
     private void refundItems(Player player, Map<Material, Integer> required) {

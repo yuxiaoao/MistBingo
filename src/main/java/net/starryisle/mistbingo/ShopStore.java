@@ -127,7 +127,8 @@ public final class ShopStore {
                 }
                 int quantity = fill != null ? item.getAmount()
                         : (hasAmount ? requestedAmount : item.getAmount());
-                entries.add(new ShopEntry(item, safePrice, costs, slot, quantity));
+                int limit = Math.max(-1, section.getInt(key + ".limit", -1));
+                entries.add(new ShopEntry(item, safePrice, costs, slot, quantity, limit));
             }
         }
         return entries;
@@ -189,6 +190,11 @@ public final class ShopStore {
                 } else {
                     data.set(path + ".amount", null);
                 }
+                if (entry.hasLimit()) {
+                    data.set(path + ".limit", entry.limit());
+                } else {
+                    data.set(path + ".limit", null);
+                }
                 if (entry.hasItemCosts()) {
                     List<Map<String, Object>> costs = new ArrayList<>();
                     for (ItemCost cost : entry.itemCosts()) {
@@ -223,13 +229,16 @@ public final class ShopStore {
             } catch (AtomicMoveNotSupportedException exception) {
                 Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
             }
+            plugin.getLogger().info("shops.yml 已保存: " + target
+                    + " (" + Files.size(target) + " 字节)");
         } catch (Exception exception) {
             try {
                 Files.deleteIfExists(temp);
             } catch (Exception ignored) {
                 // Best effort cleanup; the original file is still intact.
             }
-            plugin.getLogger().severe("保存 shops.yml 失败: " + exception.getMessage());
+            plugin.getLogger().log(java.util.logging.Level.SEVERE,
+                    "保存 shops.yml 失败: " + exception.getMessage(), exception);
         }
     }
 }

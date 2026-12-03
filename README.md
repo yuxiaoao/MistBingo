@@ -19,7 +19,7 @@
 mvn package
 ```
 
-产物：`target/MistBingo-1.1.8.jar`
+产物：`target/MistBingo-1.2.0.jar`
 
 ## 安装
 
@@ -74,6 +74,20 @@ mvn package
 /mistshop payment 建材 0 voucher 2
 /mistshop payment 建材 0 item DIAMOND 10
 ```
+
+限制每人每天最多兑换 3 次：
+
+```text
+/mistshop limit 建材 0 3
+```
+
+取消限购：
+
+```text
+/mistshop limit 建材 0 0
+```
+
+限购数据保存在 `plugins/MistBingo/shop-limits.yml`，按 `refresh.zone` 的每天 0 点重置。
 
 ### 建分类和调位置
 
@@ -157,6 +171,7 @@ menus:
 /mistshop additem <材料> <数量> [分类]   手持物品上架（也支持 <分类> <材料> <数量>）
 /mistshop payment <分类> <序号> voucher <价格>   改成兑换券支付
 /mistshop payment <分类> <序号> item <材料> <数量> 改成物品支付
+/mistshop limit <分类> <序号> <次数>             设置每日每人限购（0 取消）
 /mistshop list [分类]                   列出分类或商品
 /mistshop remove <序号> [分类]           下架商品
 /mistshop open|close [分类]              开关分类

@@ -20,6 +20,7 @@ public final class MistBingoPlugin extends JavaPlugin {
     private MistDailyService daily;
     private ChatUi chat;
     private ShopStore shopStore;
+    private ShopLimitStore shopLimits;
     private ShopService shop;
     private ShopGui shopGui;
     private ShopMenuGui shopMenuGui;
@@ -31,6 +32,9 @@ public final class MistBingoPlugin extends JavaPlugin {
     public void onEnable() {
         migrateLegacyData();
         saveDefaultConfig();
+        getLogger().info("数据目录: " + getDataFolder().getAbsolutePath());
+        getLogger().info("配置文件: " + new File(getDataFolder(), "config.yml").getAbsolutePath());
+        getLogger().info("商店文件: " + new File(getDataFolder(), "shops.yml").getAbsolutePath());
 
         settings = new Settings(this);
         names = new ItemNames(this);
@@ -43,11 +47,15 @@ public final class MistBingoPlugin extends JavaPlugin {
         chat = new ChatUi(this);
 
         shopStore = new ShopStore(this);
+        shopLimits = new ShopLimitStore(this);
         shop = new ShopService(this);
         shop.reload();
-        if (settings.catalogOnStart() && shop.offers().isEmpty()) {
-            // Only seed the catalog when the shop is empty; replacing it on every
-            // start would wipe offers added with /mistshop add.
+        boolean onlyEmptyDefault = shop.menuList().size() == 1
+                && shop.defaultMenu().id().equals("default")
+                && shop.defaultMenu().offers().isEmpty();
+        if (settings.catalogOnStart() && onlyEmptyDefault) {
+            // Only seed when the whole shop is empty. If the admin already
+            // created another category, never overwrite it with the catalog.
             shop.replace(shop.defaultMenu().id(), new ShopCatalog(this).build(settings.catalogPrice()));
             getLogger().info("商店目录已生成: " + shop.offers().size() + " 件");
         }
@@ -102,7 +110,8 @@ public final class MistBingoPlugin extends JavaPlugin {
                 20L * 60 * 60 * 6, 20L * 60 * 60 * 6);
 
         getLogger().info("MistBingo build " + BUILD + " enabled, item pool " + pool.size()
-                + ", offers " + shop.offers().size()
+                + ", menus " + shop.menuList().size()
+                + ", offers " + shop.totalOffers()
                 + ", jar " + jarTimestamp());
     }
 
@@ -187,8 +196,10 @@ public final class MistBingoPlugin extends JavaPlugin {
         pool = new ItemPool(this);
         voucher = new Voucher(this);
         shop.reload();
-        getLogger().info("Config reloaded: item pool " + pool.size()
-                + ", offers " + shop.offers().size());
+        getLogger().info("Config reloaded from " + new File(getDataFolder(), "config.yml").getAbsolutePath()
+                + ": item pool " + pool.size()
+                + ", menus " + shop.menuList().size()
+                + ", total offers " + shop.totalOffers());
     }
 
     /** Admin check used by every admin subcommand. */
@@ -227,6 +238,10 @@ public final class MistBingoPlugin extends JavaPlugin {
 
     public ShopStore shopStore() {
         return shopStore;
+    }
+
+    public ShopLimitStore shopLimits() {
+        return shopLimits;
     }
 
     public ShopService shop() {

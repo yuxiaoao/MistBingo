@@ -344,6 +344,34 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
                         : "§a商品 §f#" + index + " §a已改为物品支付: §e"
                                 + plugin.names().of(costs.get(0).material()) + " ×" + costs.get(0).amount());
             }
+            case "limit" -> {
+                if (!admin(player)) {
+                    return true;
+                }
+                if (args.length < 4) {
+                    player.sendMessage("§c用法: /mistshop limit <分类> <序号> <次数>（0 = 不限购）");
+                    return true;
+                }
+                ShopMenu menu = plugin.shop().menu(args[1]);
+                if (menu == null) {
+                    player.sendMessage("§c找不到分类: " + args[1]);
+                    return true;
+                }
+                Integer index = parseIntOrNull(args[2]);
+                Integer limit = parseIntOrNull(args[3]);
+                if (index == null || limit == null) {
+                    player.sendMessage("§c序号和次数必须是数字");
+                    return true;
+                }
+                ShopEntry updated = plugin.shop().setLimit(menu.id(), index, limit);
+                if (updated == null) {
+                    player.sendMessage("§c商品序号超出范围");
+                    return true;
+                }
+                player.sendMessage(updated.hasLimit()
+                        ? "§a商品 §f#" + index + " §a已设置每日限购 §e" + updated.limit() + " §a次"
+                        : "§a商品 §f#" + index + " §a已取消限购");
+            }
             case "list" -> {
                 if (!admin(player)) {
                     return true;
@@ -385,6 +413,7 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
                     }
                     player.sendMessage("§7#" + index + " §f" + entry.item().getType()
                             + " ×" + entry.quantity() + " §7需要 §e" + costs
+                            + (entry.hasLimit() ? " §7限购 §e" + entry.limit() + "§7/天" : "")
                             + " §7槽位 §f" + (entry.hasFixedSlot() ? entry.slot() : "自动"));
                 }
             }
@@ -541,8 +570,8 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 1) {
             if (plugin.isAdmin(player)) {
-                for (String option : new String[]{"create", "delete", "slot", "itemslot", "payment", "list", "remove",
-                        "add", "additem", "open", "close", "generate", "reload"}) {
+                for (String option : new String[]{"create", "delete", "slot", "itemslot", "payment", "limit", "list",
+                        "remove", "add", "additem", "open", "close", "generate", "reload"}) {
                     if (option.startsWith(args[0].toLowerCase(Locale.ROOT))) {
                         suggestions.add(option);
                     }
@@ -584,7 +613,7 @@ public final class MistShopCommand implements CommandExecutor, TabCompleter {
                     }
                 }
             } else if (sub.equals("list") || sub.equals("slot") || sub.equals("payment")
-                    || sub.equals("remove") || sub.equals("open")
+                    || sub.equals("limit") || sub.equals("remove") || sub.equals("open")
                     || sub.equals("close") || sub.equals("generate")) {
                 for (ShopMenu menu : plugin.shop().menuList()) {
                     if (menu.id().startsWith(args[1].toLowerCase(Locale.ROOT))) {

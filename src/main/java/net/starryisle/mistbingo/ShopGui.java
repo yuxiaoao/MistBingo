@@ -163,7 +163,17 @@ public final class ShopGui implements Listener {
                 }
                 boolean canVoucher = entry.price() <= 0 || balance >= entry.price();
                 boolean canItems = plugin.shop().hasItemCosts(player, entry.itemCosts());
-                if (canVoucher && canItems) {
+                boolean limitReached = false;
+                if (entry.hasLimit()) {
+                    int used = plugin.shop().limitUsed(player, menu, entry);
+                    lore.add("§7今日限购：§e" + used + "/" + entry.limit());
+                    if (used >= entry.limit()) {
+                        limitReached = true;
+                    }
+                }
+                if (limitReached) {
+                    lore.add("§c今日已售罄");
+                } else if (canVoucher && canItems) {
                     lore.add("§a你现在可以兑换");
                 } else {
                     if (!canVoucher) {

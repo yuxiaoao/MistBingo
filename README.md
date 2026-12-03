@@ -7,6 +7,9 @@
 - 支持聊天栏可点击卡片、GUI 商店、每日刷新、未完成卡片累积
 - 可选完成奖励：通过控制台命令发放金币（默认 `money give %player% 400`）
 
+- [使用说明](USAGE.md)
+- [更新日志](CHANGELOG.md)
+
 ## 环境
 
 - Paper/Spigot 1.20+
